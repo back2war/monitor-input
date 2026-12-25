@@ -137,6 +137,12 @@ struct MonitorInfo {
         }
     }
 
+    // A sleeping PG32UQ was seen answering as model "FALCON" with inputs 01 03 while its current input was 11.
+    // So a list is kept only if it was read from an awake display and contains the current input (when known).
+    func isTrustworthy(current: Int?, displayAsleep: Bool) -> Bool {
+        !displayAsleep && !inputs.isEmpty && (current.map(inputs.contains) ?? true)
+    }
+
     private func firstGroup(_ s: String, _ pattern: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let m = regex.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
@@ -397,7 +403,8 @@ final class InputPicker: NSObject, NSPopoverDelegate {
     let titleLabel = NSTextField(labelWithString: "")
     let getSelector: () -> String
     var extraRow: () -> NSView? = { nil }   // shown above "Sleep display"
-    // Capabilities take ~1.5 s to read, so they are fetched once (warmup) and cached per monitor.
+    // Capabilities take ~1.5 s to read, so they are fetched once (warmup) and cached per monitor,
+    // unless they look wrong (MonitorInfo.isTrustworthy): then the next read fetches them again.
     // Touched only on ddcQueue.
     var cachedKey: String?
     var cachedInfo: MonitorInfo?
@@ -431,12 +438,12 @@ final class InputPicker: NSObject, NSPopoverDelegate {
         popover.delegate = self
     }
 
-    // Reads the monitor name and supported inputs in the background right after startup.
+    // Reads the monitor name and supported inputs in the background: at startup and after the display wakes.
     func warmup() {
         let selector = getSelector()
         ddcQueue.async {
             let snap = self.read(selector)
-            DispatchQueue.main.async { if self.last == nil { self.last = snap } }
+            DispatchQueue.main.async { if !self.popover.isShown { self.last = snap } }
         }
     }
 
@@ -472,12 +479,18 @@ final class InputPicker: NSObject, NSPopoverDelegate {
         guard let display = selectDisplay(selector) else { return Snapshot(error: "No DDC/CI display found") }
         let key = "\(display.vendor) \(display.name) \(display.index)"
         var snap = Snapshot(current: display.getInput())
-        if cachedKey != key || cachedInfo == nil {
-            cachedInfo = MonitorInfo(capabilities: display.capabilities())
-            cachedKey = key
+        if cachedKey != key { cachedInfo = nil }
+        cachedKey = key
+        var info = cachedInfo
+        if info == nil {
+            let asleepBefore = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+            let fresh = MonitorInfo(capabilities: display.capabilities())
+            let asleep = asleepBefore || CGDisplayIsAsleep(CGMainDisplayID()) != 0
+            if fresh.isTrustworthy(current: snap.current, displayAsleep: asleep) { cachedInfo = fresh }
+            if !asleep { info = fresh }   // asleep: show the default inputs instead
         }
-        snap.name = cachedInfo?.model ?? (display.name.isEmpty ? "Display \(display.index)" : display.name)
-        snap.inputs = cachedInfo?.inputs ?? []
+        snap.name = info?.model ?? (display.name.isEmpty ? "Display \(display.index)" : display.name)
+        snap.inputs = info?.inputs ?? []
         return snap
     }
 
@@ -575,6 +588,12 @@ final class TrayApp: NSObject, NSApplicationDelegate {
         picker.extraRow = { [backlight] in backlight.makeRow() }
         State.willSleepDisplays = { [backlight] in backlight.prepareForSleep() }
         backlight.start()
+        // Capabilities read while the display slept were not kept. The monitor needs a moment after waking.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
+        ) { [picker] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { picker.warmup() }
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { backlight.refresh() }

@@ -52,6 +52,9 @@ The default config is written only on first run; existing configs need the line 
   * CLI: `list` (with model and advertised inputs), `get`, `set <input>`, cycle, `-m <selector>` - same as Windows;
     `login-item on|off|status` (works only when run from inside the .app, used by the install scripts).
   * Capabilities: `F3` request loop in 32-byte chunks, ~1.5 s; `MonitorInfo` parses `model(...)` and `60(...)`.
+    While the display slept, the PG32UQ was seen answering as model `FALCON` with inputs `01 03` (seen 2026-12-25, awake it is
+    correct again). So the picker caches capabilities only from an awake display and only if they contain the current
+    input, and re-reads 3 s after the display wakes. `list` prints whatever the monitor answers.
   * `tray` (or launching `MonitorInput.app` without arguments): menu bar agent (`NSStatusItem`, accessory policy).
     Left click opens `InputPicker`, an `NSPopover` with a button per advertised input (current one bold with a dot),
     capabilities warmed up at startup, plus a "Sleep display" button (`pmset displaysleepnow`); right click / ctrl+click shows the menu ("Launch at login" via `SMAppService`).
