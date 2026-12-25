@@ -5,6 +5,7 @@
 //   monitor-input list | get | set <input> | <input>   CLI
 //   monitor-input tray                                 menu bar agent with global hotkeys
 //   MonitorInput.app                                   same as 'tray'
+//   monitor-input backlight ...                        MX Keys S backlight, see BacklightCommands.swift
 
 import AppKit
 import Carbon.HIToolbox
@@ -328,6 +329,7 @@ enum State {
     static var actions: [String] = []
     static var refs: [EventHotKeyRef] = []
     static var selector = "auto"
+    static var willSleepDisplays: (() -> Void)?
 }
 
 func runAction(_ spec: String) {
@@ -342,6 +344,7 @@ func runAction(_ spec: String) {
 // Turns the display(s) off (the Mac keeps running), like the display sleep timer would. The short delay lets
 // the click or the hotkey's key-up finish first so it doesn't wake the screen again.
 func sleepDisplays() {
+    State.willSleepDisplays?()
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
@@ -393,6 +396,7 @@ final class InputPicker: NSObject, NSPopoverDelegate {
     let stack = NSStackView()
     let titleLabel = NSTextField(labelWithString: "")
     let getSelector: () -> String
+    var extraRow: () -> NSView? = { nil }   // shown above "Sleep display"
     // Capabilities take ~1.5 s to read, so they are fetched once (warmup) and cached per monitor.
     // Touched only on ddcQueue.
     var cachedKey: String?
@@ -477,7 +481,7 @@ final class InputPicker: NSObject, NSPopoverDelegate {
         return snap
     }
 
-    private func render(_ snap: Snapshot, placeholder: Bool = false) {
+    func render(_ snap: Snapshot, placeholder: Bool = false) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         stack.addArrangedSubview(titleLabel)
         if let error = snap.error {
@@ -497,16 +501,25 @@ final class InputPicker: NSObject, NSPopoverDelegate {
             }
         }
         // Not DDC: works even when the monitor does not answer.
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.widthAnchor.constraint(equalToConstant: 220).isActive = true
-        stack.addArrangedSubview(separator)
+        addSeparator()
+        if let row = extraRow() {
+            row.widthAnchor.constraint(equalToConstant: 220).isActive = true
+            stack.addArrangedSubview(row)
+            addSeparator()
+        }
         let sleep = NSButton(title: "Sleep display", target: self, action: #selector(sleepClicked))
         sleep.controlSize = .large
         sleep.widthAnchor.constraint(equalToConstant: 220).isActive = true
         stack.addArrangedSubview(sleep)
         stack.layoutSubtreeIfNeeded()
         popover.contentSize = stack.fittingSize
+    }
+
+    private func addSeparator() {
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        stack.addArrangedSubview(separator)
     }
 
     @objc private func sleepClicked() {
@@ -538,6 +551,7 @@ final class TrayApp: NSObject, NSApplicationDelegate {
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let menu = NSMenu()
     lazy var picker = InputPicker(getSelector: { State.selector })
+    let backlight = BacklightController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let button = statusItem.button {
@@ -558,12 +572,18 @@ final class TrayApp: NSObject, NSApplicationDelegate {
         }, 1, &spec, nil, nil)
         loadConfig()
         picker.warmup()
+        picker.extraRow = { [backlight] in backlight.makeRow() }
+        State.willSleepDisplays = { [backlight] in backlight.prepareForSleep() }
+        backlight.start()
     }
+
+    func applicationDidBecomeActive(_ notification: Notification) { backlight.refresh() }
 
     // Left click: input picker. Right click / ctrl+click: menu.
     @objc func statusClicked(_ sender: NSStatusBarButton) {
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            backlight.updateItems()
             statusItem.menu = menu
             sender.performClick(nil)
             statusItem.menu = nil
@@ -590,6 +610,7 @@ final class TrayApp: NSObject, NSApplicationDelegate {
         let sleep = NSMenuItem(title: "Sleep display", action: #selector(sleepDisplaysClicked), keyEquivalent: "")
         sleep.target = self
         menu.addItem(sleep)
+        backlight.addItems(to: menu)
         menu.addItem(.separator())
 
         var errors: [String] = []
@@ -673,6 +694,7 @@ func usage() {
       monitor-input <input>              same as set
       monitor-input set dp,hdmi1         toggle/cycle between inputs
       monitor-input tray                 menu bar agent with hotkeys (~/.config/monitor-input.conf)
+      monitor-input backlight status     MX Keys S backlight; also on, off (needs Input Monitoring)
       monitor-input login-item on|off    launch MonitorInput.app at login (run from inside the .app)
 
       -m, --monitor <sel>   auto (default) | index from 'list' | name substring (e.g. PG32UQ)
@@ -724,6 +746,8 @@ do {
         print(try switchInput(args[1], selector: selector))
     case "tray":
         runTray()
+    case "backlight":
+        try runBacklightCommand(Array(args.dropFirst()))
     case "login-item":
         guard isAppBundle else { throw MonitorError("login-item works only from inside MonitorInput.app") }
         switch args.dropFirst().first?.lowercased() {

@@ -3,7 +3,7 @@
 # Requires Xcode Command Line Tools:  xcode-select --install
 set -e
 cd "$(dirname "$0")"
-swiftc -O main.swift -o monitor-input -framework IOKit -framework AppKit -framework Carbon -framework ServiceManagement
+swiftc -O *.swift -o monitor-input -framework IOKit -framework AppKit -framework Carbon -framework ServiceManagement
 
 APP=MonitorInput.app
 rm -rf "$APP"
@@ -28,6 +28,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-# Ad-hoc signature: required on Apple Silicon and binds Info.plist to the bundle (needed for the login item).
-codesign --force --sign - "$APP"
+# A signature is required on Apple Silicon and binds Info.plist to the bundle (needed for the login item).
+# Input Monitoring (keyboard backlight) is granted to a signature: a certificate keeps the grant across rebuilds,
+# the ad-hoc fallback loses it. Put the identity from `security find-identity -v -p codesigning` into
+# mac/.sign-identity (not in git) or SIGN_IDENTITY.
+if [ -z "$SIGN_IDENTITY" ] && [ -f .sign-identity ]; then SIGN_IDENTITY=$(cat .sign-identity); fi
+if [ -z "$SIGN_IDENTITY" ]; then
+    SIGN_IDENTITY=-
+    echo "Note: ad-hoc signature, macOS will ask for Input Monitoring again after every rebuild"
+fi
+codesign --force --timestamp=none --sign "$SIGN_IDENTITY" "$APP"
 echo "Built ./monitor-input and ./$APP"

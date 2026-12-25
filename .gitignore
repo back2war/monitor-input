@@ -3,5 +3,8 @@ windows/*.exe
 mac/monitor-input
 mac/MonitorInput.app/
 
+# personal code signing identity
+mac/.sign-identity
+
 # per-user hotkey config
 windows/monitor-input.ini

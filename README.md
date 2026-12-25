@@ -74,7 +74,21 @@ Builds `MonitorInput.app`, copies it to `~/Applications`, enables launch at logi
     ```
     Modifiers: `cmd`, `ctrl`, `opt`, `shift`. Registered with Carbon `RegisterEventHotKey`, so no Accessibility permission is needed.
   * "Sleep display" button in the popover (`pmset displaysleepnow`, no DDC needed)
-  * right click menu: Choose input, Sleep display, the hotkey actions, Launch at login, Edit hotkeys, Reload hotkeys, Quit
+  * right click menu: Choose input, Sleep display, the keyboard backlight, the hotkey actions, Launch at login, Edit hotkeys, Reload hotkeys, Quit
+
+### Keyboard backlight (Logitech MX Keys S)
+
+With an MX Keys S connected over Bluetooth, the popover also gets a backlight row (status, on/off) and a settings window:
+automatic or manual brightness, fade-out times, and "Turn the backlight off with the display" (off by default).
+Logi Options+ can keep running. Without this keyboard nothing is shown and no permission is asked for.
+
+* Needs **Input Monitoring** (System Settings -> Privacy & Security). The app ignores everything but Logitech's
+  HID++ reports, so it does not read keystrokes.
+* The permission belongs to the app's signature. With the default ad-hoc signature it is lost on every rebuild; to keep it,
+  put a code signing identity (`security find-identity -v -p codesigning`) into `mac/.sign-identity`.
+* The backlight comes back after unlocking, not when the display wakes: macOS blocks access to the keyboard while
+  the screen is locked.
+* CLI: `monitor-input backlight status|on|off` (the terminal needs Input Monitoring then).
 
 Apple Silicon has no public DDC API, so this uses the private `IOAVServiceWriteI2C` / `IOAVServiceReadI2C`
 (same approach as MonitorControl, BetterDisplay and m1ddc).
